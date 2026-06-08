@@ -1,0 +1,30 @@
+name: GPT Code Review
+
+permissions:
+  contents: read
+  pull-requests: write
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+    branches:
+      - staging
+
+jobs:
+  test:
+    if: startsWith(github.event.pull_request.head.ref, 'AW-')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: anc95/ChatGPT-CodeReview@v1.0.13
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          LANGUAGE: English
+          PROMPT: "You are an experienced software developer whose job is to review pull requests. Please review the following code for any errors and improvements. Make the review concise and don't give generic suggestions. Please also provide code samples and write improved code."
+          OPENAI_API_ENDPOINT: https://api.openai.com/v1
+          MODEL: gpt-4o # https://platform.openai.com/docs/models
+          top_p: 1 # https://platform.openai.com/docs/api-reference/chat/create#chat/create-top_p
+          temperature: 1 # https://platform.openai.com/docs/api-reference/chat/create#chat/create-temperature
+          max_tokens: 4096
+          MAX_PATCH_LENGTH: 4096 # if the patch/diff length is large than MAX_PATCH_LENGTH, will be ignored and won't review. By default, with no MAX_PATCH_LENGTH set, there is also no limit for the patch/diff length.

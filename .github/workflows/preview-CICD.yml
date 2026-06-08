@@ -1,0 +1,192 @@
+name: Preview Build/Deploy (downloader)
+
+on:
+  push:
+    branches:
+      - AW-**
+      - WDT-**
+  workflow_dispatch:
+    inputs:
+      container_version:
+        description: 'Branch (or Commit hash) to build'
+        required: false
+        default: ''
+      for_preview:
+        type: boolean
+        description: 'If the branch does not exist'
+        required: true
+        default: false
+      pipeline_action:
+        type: choice
+        description: 'What action to perform with the env:'
+        required: false
+        default: 'build_and_deploy'
+        options:
+          - build_and_deploy
+          - deploy
+          - undeploy
+
+concurrency:
+  group: downloader-container-build-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  KUBECONFIG: "/root/.kube/config"
+
+jobs:
+  Containers-Build-Push:
+    runs-on: ubuntu-latest
+    environment: "preview"
+    steps:
+
+    - name: Checkout
+      if: ${{ inputs.container_version == '' || inputs.for_preview != false }}
+      uses: actions/checkout@v4
+
+    - name: Checkout with ref
+      if: ${{ inputs.container_version != '' && inputs.for_preview == false}}
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ inputs.container_version }}
+
+    - name: Check the version
+      run: |
+        #printenv
+        the_branch=${{ inputs.container_version == '' && github.ref_name || inputs.container_version }}
+        echo "CURRENT_COMMIT_HASH: $(git rev-parse HEAD)"
+        echo "inputs.container_version: ${{ inputs.container_version == '' && 'This is not a manual run' || inputs.container_version }}"
+        echo "inputs.for_preview: ${{ inputs.for_preview }}"
+        echo "the Env name:${{ vars.THE_ENV_NAME }}"
+        echo "the env IP:${{ vars.THE_IP_ADDRESS }}"
+        echo "the_branch: $the_branch"
+        ###   exporting env vars   ###
+        echo "CURRENT_COMMIT_HASH=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+        echo "the_branch=${the_branch,,}" >> "$GITHUB_ENV"
+        echo "env.the_branch: ${{ env.the_branch }}"
+
+    - name: Set up QEMU
+      if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.pipeline_action == 'build_and_deploy')
+      uses: docker/setup-qemu-action@v2
+
+    - name: Set up Docker Buildx
+      if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.pipeline_action == 'build_and_deploy')
+      uses: docker/setup-buildx-action@v2
+
+    - name: Setup Digital Ocean CLI - doctl
+      if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.pipeline_action == 'build_and_deploy')
+      uses: digitalocean/action-doctl@v2.3.0
+      with:
+        token: ${{ secrets.DOCTL_TOKEN }}
+
+    - name: Login to the Registry
+      if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.pipeline_action == 'build_and_deploy')
+      run: |
+        doctl registry login
+        echo "CURRENT_COMMIT_HASH: ${{ env.CURRENT_COMMIT_HASH }}"
+
+
+    - name: Preparing Configs
+      if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.pipeline_action == 'build_and_deploy')
+      run: |
+        #printenv
+        ###     Preparing env file     ###
+        export SERVER_ADDRESS=downloader-${{ env.the_branch }}.${{ vars.THE_DOMAIN }}
+        export DB_USER='db_arp_user'
+        export DB_PASSWORD='${{ secrets.ARP_DB_PASSWORD }}'
+        export DB_NAME='db_arp'
+        export DB_HOST='mysql-${{ env.the_branch }}-service'
+        export DB_PORT=3306
+        export GRPC_PORT=50051
+        printenv
+        #echo "After copy:"
+        cat .env.preview
+        #echo "Doing subst:"
+        envsubst < .env.preview > .env
+        cat .env
+
+    - name: Build and push for Preview
+      if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.pipeline_action == 'build_and_deploy')
+      uses: docker/build-push-action@v4
+      with:
+        context: ./
+        file: Dockerfile
+        platforms: linux/amd64
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        push: true
+        tags: |
+          registry.digitalocean.com/ar-app/preview-downloader:latest,
+          registry.digitalocean.com/ar-app/preview-downloader:${{ env.CURRENT_COMMIT_HASH }},
+          registry.digitalocean.com/ar-app/preview-downloader:${{ env.the_branch }}
+    
+  Preview-Deploy:
+    runs-on: preview-k8s
+    if: github.event_name == 'workflow_dispatch'
+    needs:
+      - Containers-Build-Push
+    environment: preview
+    steps:
+
+    - name: Check the version
+      run: |
+        #printenv
+        the_branch=${{ inputs.container_version == '' && github.ref_name || inputs.container_version }}
+        echo "CURRENT_COMMIT_HASH: $(git rev-parse HEAD)"
+        echo "inputs.container_version: ${{ inputs.container_version == '' && 'This is not a manual run' || inputs.container_version }}"
+        echo "inputs.for_preview: ${{ inputs.for_preview }}"
+        echo "the Env name:${{ vars.THE_ENV_NAME }}"
+        echo "the env IP:${{ vars.THE_IP_ADDRESS }}"
+        echo "the_branch: $the_branch"
+        ###   exporting env vars   ###
+        echo "CURRENT_COMMIT_HASH=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+        echo "the_branch=${the_branch,,}" >> "$GITHUB_ENV"
+        echo "env.the_branch: ${{ env.the_branch }}"
+
+    - name: Prepare manifests and deploy Env
+      if: github.event_name == 'workflow_dispatch'
+      run: |
+        export GITHUB_REF_NAME=${the_branch,,}
+        printenv
+        to_lowercase="${{ env.the_branch }}"; normalized_branch="${to_lowercase,,}"
+        the_path="${{ vars.THE_DATA_PATH }}/manifests/${GITHUB_ACTOR}/downloader/${GITHUB_REF_NAME}"
+        echo "The_path: $the_path"
+          if [[ "${{ inputs.pipeline_action }}" == "undeploy" ]]; then
+            #cd $the_path && kubectl delete -f ./all_manifests.yaml || echo "couldn't find existing manifests"
+            echo
+            echo "Deleting downloader resources"
+            
+            kubectl delete ingressroutes.traefik.io ingressroute-downloader-${GITHUB_REF_NAME}-tls || echo " IngressRoute ingressroute-downloader-${GITHUB_REF_NAME}-tls wasn't deleted"
+            kubectl delete svc downloader-${GITHUB_REF_NAME}-service || echo " svc downloader-${GITHUB_REF_NAME}-service wasn't deleted"
+            kubectl delete deployment downloader-${GITHUB_REF_NAME} || echo " deployment downloader-${GITHUB_REF_NAME} wasn't deleted"
+
+            rm -rf ${{ vars.THE_DATA_PATH }}/mysql/${GITHUB_REF_NAME}
+          else
+            mkdir -p $the_path
+            export SOURCE_PORT=50051
+            export EXPOSE_PORT=50051
+            export SERVER_ADDRESS=localhost
+            export DB_USER=db_arp_user
+            export DB_PASSWORD=${{ secrets.ARP_DB_PASSWORD }}
+            export DB_NAME=db_arp
+            export DB_HOST=mysql-${normalized_branch}-service
+            export DB_PORT=3306
+            export GRPC_PORT=50051
+            cd ${{ vars.THE_DATA_PATH }}/manifests/downloader-template
+            #free_port="0"; for port in {31500..31550}; do if [[ "$(kubectl get svc | grep $port | wc -l)" == '0' ]]; then free_port="$port"; echo "port $port is: FREE"; break; else echo "port $port is: BUSY"; fi; done; echo "You can use this port: $free_port"; export EXPOSE_PORT=$free_port
+            echo "---" > $the_path/all_manifests.yaml;
+            for f in ./*.yaml; do echo "---" >> $the_path/all_manifests.yaml; envsubst < $f >> $the_path/all_manifests.yaml; echo >> $the_path/all_manifests.yaml; done
+            cd $the_path
+            cat *.yaml
+            kubectl get pod
+            kubectl apply -f ./all_manifests.yaml
+            kubectl rollout restart deployment downloader-${GITHUB_REF_NAME}
+          fi
+
+    - name: Preview URLs
+      if: inputs.pipeline_action != 'undeploy'
+      run: |
+        echo "Preview Frontend URL: https://${the_branch,,}.${{ vars.THE_DOMAIN }} "
+        echo "Preview  Backend URL: https://api-${the_branch,,}.${{ vars.THE_DOMAIN }} "

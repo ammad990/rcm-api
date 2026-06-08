@@ -1,0 +1,51 @@
+name: Prod Deploy (downloader)
+
+on:
+  # push:
+  #   branches:
+  #     - 'master'
+
+  workflow_dispatch:
+
+concurrency:
+  group: downloader-container-build-k8s-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+
+  Check-Version:
+    runs-on: ubuntu-latest
+    environment: master
+    steps:
+
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Check the version
+      run: |
+        echo "Event: ${{github.event_name}}"
+        echo "CURRENT_COMMIT_HASH: $(git rev-parse HEAD)"
+        echo "CURRENT_ENV: ${{ github.ref_name == 'master' && 'prod' || 'staging' }}"
+        echo "Github Env name:${{ vars.THE_ENV_NAME }}"
+        ###   exporting env vars   ###
+        the_branch=master
+        echo "CURRENT_COMMIT_HASH=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+        echo "the_branch=${the_branch,,}" >> "$GITHUB_ENV"
+        echo "CURRENT_ENV=prod" >> "$GITHUB_ENV"
+
+    outputs:
+      commit_hash: ${{ env.CURRENT_COMMIT_HASH }}
+      the_env: ${{ env.CURRENT_ENV }}
+
+  Deploy-k8s:
+    needs:
+      - Check-Version
+    uses: AR-Proactive/workflows-manifest/.github/workflows/update_tags.yml@main
+    secrets: inherit
+    with:
+      component: downloader
+      tag: ${{ needs.Check-Version.outputs.commit_hash }}
+      environment: ${{ needs.Check-Version.outputs.the_env }}

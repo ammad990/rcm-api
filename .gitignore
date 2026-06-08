@@ -1,0 +1,61 @@
+# Binaries for programs and plugins
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test binary, build artifacts, and cache
+*.out
+*.test
+*.tmp
+
+# Output of the go coverage tool
+coverage.out
+
+# Directories
+bin/
+build/
+vendor/
+.tmp/
+node_modules/
+
+# Dependency directories (handled by Go modules)
+vendor/
+
+# Go workspace file
+go.work
+go.work.sum
+
+# Logs and databases
+*.log
+*.db
+
+# Ignore Air configuration and PID files (if using Air)
+.air.toml
+.air.env
+/tmp/air/*.pid
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# macOS files
+.DS_Store
+
+# Windows files
+Thumbs.db
+
+# Node.js dependencies (if applicable)
+node_modules/
+
+# Environment variables file
+.env
+.envrc
+
+# Sensitive data files
+*.key
+*.crt
+*.pem
+tmp/

@@ -1,0 +1,21 @@
+syntax = "proto3";
+package downloadArAging;
+
+option go_package = "github.com/AR-Proactive/workflows-api/download-grpc";
+
+message Request {
+    string filters = 1;
+    string companyId = 2;
+    string userId = 3;
+    string fileType = 4;
+    string requestName = 5;
+}
+
+message Response {
+    string filename = 1;
+    bytes file = 2;
+}
+
+service DownloadArAgingService {
+    rpc SendMessage(Request) returns (Response);
+}

@@ -1,0 +1,78 @@
+name: Prod Build (downloader)
+
+on:
+  push:
+    branches:
+      - 'master'
+
+  workflow_dispatch:
+    # inputs:
+    #   container_version:
+    #     description: 'Branch (or Commit hash) to build'
+    #     required: true
+    #     default: 'staging'
+
+concurrency:
+  group: downloader-container-build-k8s-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+
+  Containers-Build-Push:
+    runs-on: ubuntu-latest
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        # with:
+        #   ref: ${{ inputs.container_version || github.ref_name }}
+
+      - name: Check the version
+        run: |
+          echo "CURRENT_COMMIT_HASH: $(git rev-parse HEAD)"
+          echo "CURRENT_ENV: prod"
+          #echo "inputs.container_version: ${{ inputs.container_version == '' && 'This is not a manual run' || inputs.container_version }}"
+          echo "the Env name:${{ vars.THE_ENV_NAME }}"
+          #the_branch=${{ inputs.container_version == '' && github.ref_name || inputs.container_version }}
+          the_branch='master'
+          echo "CURRENT_COMMIT_HASH=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "the_branch=${the_branch,,}" >> "$GITHUB_ENV"
+          echo "CURRENT_ENV=prod" >> "$GITHUB_ENV"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
+
+      - name: Setup Digital Ocean CLI - doctl
+        uses: digitalocean/action-doctl@v2.3.0
+        with:
+          token: ${{ secrets.DOCTL_TOKEN }}
+      - run: |
+          doctl registry login
+
+      - name: Preparing Configs for K8s on Hetzner
+        run: |
+          cp -f .env.k8s .env
+          cat .env
+
+      - name: Build and push WebSockets for K8s on Hetzner
+        uses: docker/build-push-action@v4
+        with:
+          context: ./
+          file: Dockerfile
+          platforms: linux/amd64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          push: true
+          tags: |
+            registry.digitalocean.com/ar-app/k8s-${{ env.CURRENT_ENV }}-downloader:latest,
+            registry.digitalocean.com/ar-app/k8s-${{ env.CURRENT_ENV }}-downloader:${{ env.CURRENT_COMMIT_HASH }},
+            registry.digitalocean.com/ar-app/k8s-${{ env.CURRENT_ENV }}-downloader:${{ env.the_branch }}
+    outputs:
+      commit_hash: ${{ env.CURRENT_COMMIT_HASH }}
+      the_env: ${{ env.CURRENT_ENV }}
